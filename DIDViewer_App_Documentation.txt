@@ -1,0 +1,84 @@
+DID Viewer - Application Documentation
+
+Introduction
+DID Viewer is a small Windows desktop utility that connects to configured SQL Server instances and allows users to search and review DID records (from table t_did) used in the NEXIM environment. It provides a simple GUI for logging in with SQL credentials, selecting the server group, searching by DIDDID or DIDBARNO, visually validating DIDPTYP/DIDTRAYPACKAGE combinations, and updating these values in a controlled way.
+
+What is DID Viewer
+Purpose: Provide a safe and easy way for authorized users to look up and adjust DIDPTYP and DIDTRAYPACKAGE fields for DID records, with change history tracking.
+Scope: Connects to predefined SQL Server instances, authenticates using SQL user/password, queries table t_did by DIDDID/DIDBARNO, displays a grid with key columns, highlights the DIDPTYP/DIDTRAYPACKAGE validity, and allows batch updates while inserting an audit trail into a history table.
+
+Context
+The DID Viewer application was developed to standardize and simplify a process that was previously done manually or via ad-hoc tools directly against the database. Its main goals are to improve usability, traceability, and maintainability, ensuring that changes to DIDPTYP and DIDTRAYPACKAGE are done consistently and with proper logging.
+Additionally, the application reduces the risk associated with running manual SQL statements, centralizes the access to different NEXIM-related servers, and facilitates future enhancements such as adding more validation logic, new views, or integration with other systems.
+
+Background
+Before DID Viewer, users typically interacted with DID data directly through SQL tools or other non-standardized methods. This approach made it harder to control who changed what, to maintain a consistent process, and to provide a friendly interface for non-DB-expert users.
+
+DID Viewer reuses the same underlying database and table structure (t_did), but wraps the access and updates in a WinForms application. It implements a clear login flow using SQL authentication, lets the user choose among predefined server groups (B1/B2, B5/B7, B8), and adds a dedicated history table (T_DIDHistoryChanges) for audit purposes.
+
+How it works
+Login and authentication:
+On startup, Program.cs shows LoginForm first.
+The user enters SQL username and password.
+DID Viewer attempts to open a SQL connection against each configured server/database pair.
+If at least one connection succeeds, the credentials are accepted and passed to MainForm.
+If all connections fail, the user is informed that credentials could not be validated.
+
+Server selection:
+MainForm defines a small internal DbConfig list that maps to specific SQL Server instances and databases (for example MXGDLM0NXSQLV1A/fujidb, MXGDLM5NXSQLV3/fujidb, MXGDLM8NXSQLV2/fujidb).
+The UI shows three buttons: B1 and B2, B5 and B7, B8.
+When the user clicks a server group button, MainForm stores the corresponding DbConfig, clears the current grid and selection, and tests the connection.
+On success, it shows an informational message; on failure, it displays a detailed connection error message suggesting to verify credentials/network or try another server.
+
+Searching DID records:
+The main search inputs are DIDDID and DIDBARNO.
+The user can type a value in either field and press Enter or click the Search button.
+The app requires at least one of DIDDID or DIDBARNO to be provided.
+A small text log area shows a simple "Searching", "Searching.", "Searching..", "Searching..." animation while the query runs.
+The search executes an SQL SELECT on table t_did, requesting these columns:
+  DIDDID, DIDBARNO, DIDQTY, DIDMCMDF, DIDFMDF, DIDMDF, DIDNOTE1, DIDNOTE2, DIDNOTE3, DIDNOTE4, DIDPTYP, DIDTRAYPACKAGE.
+Depending on which field is filled (DIDDID, DIDBARNO or both), the WHERE clause is adjusted accordingly.
+Results are loaded into a DataTable and bound to a DataGridView.
+If there are no rows, the log shows "No results."; otherwise it shows how many records were found.
+
+DIDPTYP / DIDTRAYPACKAGE handling:
+For each row in the grid, the app reads columns DIDPTYP and DIDTRAYPACKAGE.
+It applies a validation rule:
+If DIDPTYP = "0" then DIDTRAYPACKAGE must be "1".
+If DIDPTYP > 1 then DIDTRAYPACKAGE must be "0".
+Cells in these columns are colored green when the pair is valid and red when invalid.
+On the right-hand side, there is a small panel with:
+A combo box DIDPTYP populated with a list of codes and labels (Tray, Bulk, Adhesive, Emboss, etc.).
+A read-only text box DIDTRAYPACKAGE.
+A Save button.
+When the user selects a different DIDPTYP in the combo box, the application automatically sets DIDTRAYPACKAGE according to the same rule (0 -> 1, anything else -> 0).
+When the user selects a row in the grid, the right panel is updated to reflect that row's DIDPTYP and DIDTRAYPACKAGE.
+
+Updating records and history tracking:
+The Save button updates the DIDPTYP and DIDTRAYPACKAGE values for all selected rows in the grid.
+If no server is selected or no rows are selected, the user is informed and the operation is aborted.
+Before updating, the application ensures that a history table exists:
+  T_DIDHistoryChanges (dbo schema) with fields like Id, UserName, DIDDID, DIDBARNO, ChangeDateTime, ChangeDescription.
+This history table is created or verified using an "admin" connection (based on the internal DbConfig user/password for the selected server).
+Actual updates to dbo.t_did are performed via a connection that uses the logged-in user credentials.
+For each updated row, the app:
+  * Executes an UPDATE on t_did setting DIDPTYP and DIDTRAYPACKAGE.
+  * Builds a change description listing the old and new values of DIDPTYP and DIDTRAYPACKAGE.
+  * Inserts a row in T_DIDHistoryChanges with the current NEXIM user (login user), DIDDID, optional DIDBARNO, and the change description.
+After the batch update, the log shows how many records were updated, a confirmation message is displayed if there were changes, and the current search is refreshed.
+
+Code
+Main files:
+Program.cs: application entry point. Initializes configuration and first shows LoginForm; if login is successful, opens MainForm with the provided SQL credentials.
+LoginForm.cs: WinForms dialog that collects SQL user and password and validates them against the configured server list.
+MainForm.cs: core viewer/editor window. Manages server selection, search, grid behavior, right-panel editing, and database updates plus history logging.
+
+Key internal types and logic:
+Internal class DbConfig: holds server, database, user and password information for each configured environment.
+Timer-based search animation: a System.Windows.Forms.Timer periodically updates a small status text during long-running queries.
+Color-based cell formatting: the DataGridView CellFormatting event validates DIDPTYP/DIDTRAYPACKAGE and colors cells green or red accordingly.
+History table creation: an inline SQL script ensures that dbo.T_DIDHistoryChanges exists before inserting any audit rows.
+
+Entry point:
+The application starts in Program.Main(), which calls ApplicationConfiguration.Initialize(), shows LoginForm, and, when accepted, runs MainForm with the user credentials.
+When built and executed as a Windows desktop app, the user flows naturally from login to server selection, search, and optional record update.
